@@ -193,6 +193,10 @@ describe("AWS-hosted migration: configuration, URL routing, snapshot collection 
 
     const api = new ApiService();
     const auth = new AuthenticationService(secrets as never, api);
+    const workspaceSvc = new WorkspaceService();
+    vi.spyOn(workspaceSvc, "listWorkspaces").mockReturnValue([
+      { id: repo, name: "shop", path: repo, isGitRepo: true, hasUnsavedFiles: false },
+    ]);
     const state = new AnalysisStateService(readExtensionConfig(), true);
     state.setWorkspaces([
       { id: repo, name: "shop", path: repo, isGitRepo: true, hasUnsavedFiles: false },
@@ -205,7 +209,7 @@ describe("AWS-hosted migration: configuration, URL routing, snapshot collection 
       auth,
       new GithubService(api, auth, async () => true),
       new AnalysisService(api, auth, async () => true),
-      new WorkspaceService(),
+      workspaceSvc,
     );
 
     // 1. Signed out -> blocked with auth required, zero snapshot uploads
