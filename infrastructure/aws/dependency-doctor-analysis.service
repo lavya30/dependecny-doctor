@@ -1,0 +1,30 @@
+[Unit]
+Description=Dependency Doctor Analysis Backend (FastAPI + Tree-sitter + Gemini AI)
+After=network-online.target dependency-doctor.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+Group=ec2-user
+WorkingDirectory=/opt/dependency-doctor
+EnvironmentFile=/opt/dependency-doctor/.env
+Environment="APP_ENV=production"
+Environment="BACKEND_HOST=127.0.0.1"
+Environment="BACKEND_PORT=8000"
+Environment="CLOUD_AUTH_VERIFY_URL=http://127.0.0.1:8001/auth/me"
+ExecStart=/opt/dependency-doctor/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1 --root-path /analysis --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/opt/dependency-doctor
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dependency-doctor-analysis
+
+[Install]
+WantedBy=multi-user.target

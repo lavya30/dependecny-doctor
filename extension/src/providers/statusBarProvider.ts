@@ -18,6 +18,16 @@ export class StatusBarProvider implements vscode.Disposable {
   }
 
   public update(snapshot: ExtensionStateSnapshot): void {
+    if (snapshot.analysisStatus === "validating" || snapshot.analysisStatus === "uploading") {
+      this.item.text =
+        snapshot.analysisStatus === "uploading"
+          ? "$(cloud-upload) Dependency Doctor: Uploading snapshot"
+          : "$(sync~spin) Dependency Doctor: Collecting snapshot";
+      this.item.tooltip = snapshot.analysisStage || "Preparing workspace snapshot...";
+      this.item.backgroundColor = undefined;
+      this.item.command = COMMAND_IDS.OPEN_GRAPH;
+      return;
+    }
     if (snapshot.analysisStatus === "analyzing") {
       this.item.text = "$(sync~spin) Dependency Doctor: Analyzing";
       this.item.tooltip = snapshot.analysisStage || "Analyzing dependency impact...";

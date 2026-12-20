@@ -215,6 +215,7 @@ export interface AnalysisViewModel {
 export type AnalysisLifecycleState =
   | "idle"
   | "validating"
+  | "uploading"
   | "analyzing"
   | "success"
   | "incomplete"
@@ -347,6 +348,7 @@ export type WebviewToExtensionMessage =
   | { type: "diagnoseWithAI" }
   | { type: "cancelAI" }
   | { type: "openAISettings" }
+  | { type: "openSettings" }
   | { type: "copyTestSuggestion"; text: string }
   | { type: "previewFix"; finding: DiagnosisFinding }
   | { type: "applyFix"; finding: DiagnosisFinding };

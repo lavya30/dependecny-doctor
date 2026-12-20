@@ -368,9 +368,10 @@ export class ApiService {
     if (base.protocol !== "http:" && base.protocol !== "https:") {
       throw new DependencyDoctorError("invalid_config", "Backend URL must use HTTP or HTTPS.");
     }
+    const basePath = base.pathname.replace(/\/+$/, "");
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
-    const full = new URL(`${base.origin}${cleanPath}`);
-    if (full.origin !== base.origin) {
+    const full = new URL(`${base.origin}${basePath}${cleanPath}`);
+    if (full.origin !== base.origin || (basePath && !full.pathname.startsWith(`${basePath}/`))) {
       throw new DependencyDoctorError("invalid_config", "Backend path resolved outside configured origin.");
     }
     return full;

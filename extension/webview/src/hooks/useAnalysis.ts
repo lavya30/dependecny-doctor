@@ -5,12 +5,28 @@ export function useAnalysis(
   postMessage: (msg: WebviewToExtensionMessage) => void,
 ) {
   const result: AnalysisViewModel | undefined = state.analysisResult;
-  const isAnalyzing = state.analysisStatus === "analyzing" || state.analysisStatus === "validating";
+  const isAnalyzing =
+    state.analysisStatus === "analyzing" ||
+    state.analysisStatus === "validating" ||
+    state.analysisStatus === "uploading";
+  const statusLabel =
+    state.analysisStatus === "uploading"
+      ? "Uploading snapshot"
+      : state.analysisStatus === "validating"
+        ? "Collecting snapshot"
+        : state.analysisStatus === "analyzing"
+          ? "Analyzing"
+          : state.analysisStatus === "success" || state.analysisStatus === "incomplete"
+            ? "Analysis completed"
+            : state.analysisStatus === "error"
+              ? "Error"
+              : undefined;
 
   return {
     mode: state.mode,
     result,
     status: state.analysisStatus,
+    statusLabel,
     stage: state.analysisStage,
     error: state.analysisError,
     isAnalyzing,

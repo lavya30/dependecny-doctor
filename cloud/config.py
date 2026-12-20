@@ -78,6 +78,8 @@ class Settings(AgentSettings):
     SNAPSHOT_FETCH_CONCURRENCY: int = Field(default=8, ge=1, le=32)
     SNAPSHOT_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
     SNAPSHOT_OPERATION_TIMEOUT: float = Field(default=120.0, gt=0.0, le=600.0)
+    CLOUD_RATE_LIMIT_REQUESTS: int = Field(default=30, ge=1, le=1000)
+    CLOUD_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=1, le=3600)
     LOG_LEVEL: str = "INFO"
 
     _ephemeral_session_secret: str | None = None

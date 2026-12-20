@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { DiagnosisFinding } from "../types/analysis";
-import { readExtensionConfig } from "../types/configuration";
+import { isLoopbackUrl, readExtensionConfig } from "../types/configuration";
 import { WebviewToExtensionMessage } from "../types/messages";
 import { DependencyDoctorError, toUserErrorMessage } from "../utils/errors";
 import { logger } from "../utils/logger";
@@ -11,6 +11,7 @@ import { AuthenticationService } from "./authenticationService";
 import { BackendHealthService } from "./backendHealthService";
 import { FixService } from "./fixService";
 import { GithubService } from "./githubService";
+import { LocalSnapshotCollector } from "./localSnapshotCollector";
 import { getBackendStartupCommand } from "./pythonService";
 import { WorkspaceService } from "./workspaceService";
 
@@ -18,6 +19,7 @@ export class DependencyDoctorController implements vscode.Disposable {
   private openGraphPanelCallback: (() => void) | undefined;
   private healthCheckInFlight: Promise<void> | null = null;
   private healthPollTimer: NodeJS.Timeout | undefined;
+  private readonly approvedUploadOrigins = new Set<string>();
   private disposed = false;
 
   constructor(
@@ -29,6 +31,7 @@ export class DependencyDoctorController implements vscode.Disposable {
     private readonly workspaceService: WorkspaceService,
     private readonly aiService?: AiService,
     private readonly fixService?: FixService,
+    private readonly snapshotCollector: LocalSnapshotCollector = new LocalSnapshotCollector(),
   ) {}
 
   public dispose(): void {
@@ -306,28 +309,90 @@ export class DependencyDoctorController implements vscode.Disposable {
     }
 
     const config = readExtensionConfig();
+    const isLoopback = isLoopbackUrl(config.localBackendUrl);
     const localHealth = await this.healthService.checkLocal(config.localBackendUrl);
     this.state.setHealth({ ...this.state.getSnapshot().health, local: localHealth });
     if (localHealth.state !== "connected") {
-      this.state.failAnalysis(-1, localHealth.detail || "Local analysis backend is unavailable.");
+      const { requestId } = this.state.beginAnalysis("Checking analysis service...");
+      this.state.failAnalysis(requestId, localHealth.detail || "Analysis service is offline.");
       void this.promptBackendUnavailable("local", config.localBackendUrl);
       return;
     }
 
-    const { requestId, signal } = this.state.beginAnalysis("Analyzing local Git changes...");
+    const token = await this.authService.getSessionToken();
+    if (!isLoopback && !token) {
+      const { requestId } = this.state.beginAnalysis("Checking authentication...");
+      this.state.failAnalysis(
+        requestId,
+        "Authentication required. Connect GitHub before uploading a local workspace snapshot to AWS.",
+      );
+      const choice = await vscode.window.showInformationMessage(
+        "Authentication required: Connect your GitHub account before analyzing a local workspace via the AWS backend.",
+        "Connect GitHub",
+      );
+      if (choice === "Connect GitHub") {
+        await this.connectGithub();
+      }
+      return;
+    }
+
+    if (!isLoopback) {
+      const origin = new URL(config.localBackendUrl).origin;
+      if (!this.approvedUploadOrigins.has(origin)) {
+        const repoLabel = ws?.name ?? "this workspace";
+        const consent = await vscode.window.showInformationMessage(
+          `Upload saved JS/TS source files from "${repoLabel}" over HTTPS to ${origin} for in-memory AWS dependency analysis? Excluded automatically: .env, private keys, node_modules, .git, .venv, and binaries. Uploaded code is never executed or stored on disk.`,
+          { modal: true },
+          "Upload and Analyze",
+        );
+        if (consent !== "Upload and Analyze") {
+          return;
+        }
+        this.approvedUploadOrigins.add(origin);
+      }
+    }
+
+    const useRemoteSnapshot = !isLoopback || Boolean(token);
+    const { requestId, signal } = this.state.beginAnalysis(
+      useRemoteSnapshot
+        ? "Collecting local workspace snapshot..."
+        : "Analyzing local Git changes...",
+      useRemoteSnapshot ? "validating" : "analyzing",
+    );
     try {
-      const result = await this.analysisService.analyzeLocal(config, selectedPath, signal);
+      let result;
+      if (useRemoteSnapshot) {
+        const collected = await this.snapshotCollector.collect(selectedPath, {}, signal);
+        this.state.setAnalysisStage(
+          requestId,
+          `Uploading snapshot (${collected.payload.metadata.total_files} files)...`,
+          "uploading",
+        );
+        this.state.setAnalysisStage(requestId, "Analyzing dependencies...", "analyzing");
+        result = await this.analysisService.analyzeLocalSnapshot(
+          config,
+          collected.payload,
+          selectedPath,
+          signal,
+        );
+      } else {
+        result = await this.analysisService.analyzeLocal(config, selectedPath, signal);
+      }
       this.state.completeAnalysis(requestId, result);
       logger.info(
-        `Local analysis complete: repo=${result.repository}, risk=${result.riskLevel}, blast_radius=${result.blastRadius}`,
+        `Local workspace analysis complete: repo=${result.repository}, risk=${result.riskLevel}, blast_radius=${result.blastRadius}`,
       );
     } catch (err) {
       if (err instanceof DependencyDoctorError && err.code === "request_cancelled") {
         this.state.failAnalysis(requestId, "", true);
         return;
       }
-      const message = toUserErrorMessage(err, "Local analysis failed.");
-      logger.error("Local analysis failed", err);
+      if (err instanceof DependencyDoctorError && err.statusCode === 401) {
+        await this.authService.clearStoredToken();
+        this.state.setAuth({ status: "signed_out" });
+      }
+      const message = toUserErrorMessage(err, "Local workspace analysis failed.");
+      logger.error("Local workspace analysis failed", err);
       this.state.failAnalysis(requestId, message);
       vscode.window.showErrorMessage(`Dependency Doctor: ${message}`);
     }
@@ -469,9 +534,17 @@ export class DependencyDoctorController implements vscode.Disposable {
       return;
     }
 
+    const cachedSnapshot =
+      analysis.source === "local"
+        ? this.analysisService.getRemoteSnapshotForAnalysis(analysis.id)
+        : undefined;
+
     if (analysis.source === "local") {
+      const targetDesc = isLoopbackUrl(config.localBackendUrl)
+        ? "the local backend"
+        : "your AWS-hosted backend";
       const consent = await vscode.window.showInformationMessage(
-        "Send minimized local analysis metadata (relative paths, changed symbol/field names, line numbers, and dependency chains — never full source files or secrets) to Google Gemini via the local backend?",
+        `Send minimized local analysis metadata (relative paths, changed symbol/field names, line numbers, and dependency chains — never full source files or secrets) to Google Gemini via ${targetDesc}?`,
         { modal: true },
         "Generate Diagnosis",
       );
@@ -507,7 +580,12 @@ export class DependencyDoctorController implements vscode.Disposable {
       `Generating AI diagnosis for ${analysis.repository}...`,
     );
     try {
-      const aiView = await this.aiService.diagnoseAnalysis(config, analysis, signal);
+      const aiView = await this.aiService.diagnoseAnalysis(
+        config,
+        analysis,
+        signal,
+        cachedSnapshot,
+      );
       this.state.completeAI(requestId, analysis.id, aiView);
     } catch (err) {
       if (err instanceof DependencyDoctorError && err.code === "request_cancelled") {
@@ -649,6 +727,9 @@ export class DependencyDoctorController implements vscode.Disposable {
       case "openAISettings":
         await this.openAISettings();
         return;
+      case "openSettings":
+        await vscode.commands.executeCommand("workbench.action.openSettings", "dependencyDoctor");
+        return;
       case "copyTestSuggestion":
         await vscode.env.clipboard.writeText(message.text);
         vscode.window.showInformationMessage("Dependency Doctor: Copied test recommendation to clipboard.");
@@ -663,13 +744,31 @@ export class DependencyDoctorController implements vscode.Disposable {
   }
 
   private async promptBackendUnavailable(target: "local" | "cloud", url: string): Promise<void> {
-    const startHint = getBackendStartupCommand(target);
+    const label = target === "local" ? "Analysis" : "Cloud";
+    if (isLoopbackUrl(url)) {
+      const startHint = getBackendStartupCommand(target);
+      const action = await vscode.window.showErrorMessage(
+        `Dependency Doctor ${label} service (${url}) is offline. Start it for local dev (${startHint}) or configure your AWS URL in Settings.`,
+        "Retry",
+        "Open Settings",
+      );
+      if (action === "Retry") {
+        await this.checkBackendHealth();
+      } else if (action === "Open Settings") {
+        await vscode.commands.executeCommand("workbench.action.openSettings", "dependencyDoctor");
+      }
+      return;
+    }
+
     const action = await vscode.window.showErrorMessage(
-      `Dependency Doctor ${target} backend (${url}) is offline. Start it with: ${startHint}`,
+      `Dependency Doctor ${label} service (${url}) is offline. Check network connectivity or backend URL settings.`,
       "Retry",
+      "Open Settings",
     );
     if (action === "Retry") {
       await this.checkBackendHealth();
+    } else if (action === "Open Settings") {
+      await vscode.commands.executeCommand("workbench.action.openSettings", "dependencyDoctor");
     }
   }
 }

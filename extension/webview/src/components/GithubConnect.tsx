@@ -62,12 +62,18 @@ export function GithubConnect({
       )}
       {cloudChecking && (
         <p role="status" className="muted">
-          Checking the GitHub service…
+          Connecting to cloud service…
         </p>
       )}
       {!cloudConnected && !cloudChecking && (
         <div role="alert" className="warning">
-          <p>Start the GitHub service, then recheck below.</p>
+          <p>Cloud service offline. Check Extension Settings or recheck status.</p>
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => onOpenSetup()}
+            style={{ display: "none" }}
+          />
           <details>
             <summary>Connection details</summary>
             {cloudUrl} {cloudDetail}

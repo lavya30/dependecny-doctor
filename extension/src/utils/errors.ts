@@ -26,10 +26,13 @@ export class DependencyDoctorError extends Error {
 }
 
 const FRIENDLY_ERROR_MESSAGES: Record<string, string> = {
-  backend_offline: "Backend service is unreachable. Start the Python backend and retry.",
+  backend_offline: "Backend service is unreachable. Check your network connection or backend URL in Settings and retry.",
   request_timeout: "The backend request timed out before completing.",
   request_cancelled: "The request was cancelled.",
-  authentication_error: "Your GitHub session is invalid or expired. Please sign in again.",
+  authentication_error: "Authentication required. Sign in with GitHub to continue.",
+  authentication_required: "Authentication required. Sign in with GitHub to continue.",
+  rate_limit_exceeded: "Too many analysis requests sent. Wait briefly and retry.",
+  analysis_timeout: "Analysis timed out on the backend before completing.",
   github_permission_denied: "You do not have permission to access that GitHub installation or repository.",
   github_not_found: "The requested GitHub repository or pull request could not be found.",
   github_rate_limit: "GitHub API rate limit reached. Wait briefly and retry.",

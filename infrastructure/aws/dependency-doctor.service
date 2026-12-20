@@ -1,0 +1,32 @@
+[Unit]
+Description=Dependency Doctor Cloud & GitHub Backend (FastAPI + OAuth + Snapshot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+Group=ec2-user
+WorkingDirectory=/opt/dependency-doctor
+EnvironmentFile=/opt/dependency-doctor/.env
+Environment="APP_ENV=production"
+Environment="CLOUD_API_HOST=127.0.0.1"
+Environment="CLOUD_API_PORT=8001"
+Environment="ANALYSIS_IN_PROCESS=true"
+Environment="LOCAL_API_URL=http://127.0.0.1:8000"
+# Single Uvicorn worker is required while sessions, OAuth states, and tokens are stored in memory.
+ExecStart=/opt/dependency-doctor/.venv/bin/python -m uvicorn cloud.main:app --host 127.0.0.1 --port 8001 --workers 1 --root-path /cloud --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/opt/dependency-doctor
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dependency-doctor-cloud
+
+[Install]
+WantedBy=multi-user.target

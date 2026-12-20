@@ -1,6 +1,6 @@
 """HTTP boundary for the local analyzer. No cloud runtime or credentials required."""
 
-from pathlib import PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -32,6 +32,77 @@ def relative_path(value: str) -> str:
 
 FilePath = Annotated[str, AfterValidator(relative_path)]
 NonBlank = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
+
+_EXCLUDED_DIR_PARTS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        "dist",
+        "build",
+        "coverage",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".next",
+        ".nuxt",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".aws",
+        "secrets",
+        "out",
+    }
+)
+_SUPPORTED_SOURCE_SUFFIXES = frozenset(
+    {".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs", ".json"}
+)
+_SENSITIVE_FILENAMES = frozenset(
+    {
+        ".env",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        "id_rsa",
+        "id_ed25519",
+        "package-lock.json",
+        "credentials.json",
+        "secrets.json",
+    }
+)
+
+
+def safe_workspace_name(value: str) -> str:
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or "\x00" in cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ":" in cleaned
+        or cleaned in {".", ".."}
+    ):
+        raise ValueError("Repository identifier must be a workspace name, not a filesystem path")
+    return cleaned
+
+
+def validate_safe_remote_source_path(value: str) -> str:
+    path = relative_path(value)
+    posix = PurePosixPath(path.lower())
+    name = posix.name
+    if (
+        name in _SENSITIVE_FILENAMES
+        or name.startswith(".env.")
+        or name.endswith((".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".min.js"))
+        or "secret" in name
+        or "credential" in name
+        or bool(_EXCLUDED_DIR_PARTS.intersection(posix.parts[:-1]))
+        or posix.suffix not in _SUPPORTED_SOURCE_SUFFIXES
+    ):
+        raise ValueError(f"Rejected unsupported or sensitive path in remote snapshot: {path}")
+    return path
+
+
+WorkspaceName = Annotated[str, AfterValidator(safe_workspace_name)]
+RemoteSourcePath = Annotated[str, AfterValidator(validate_safe_remote_source_path)]
 
 
 class RequestModel(BaseModel):
@@ -117,7 +188,58 @@ class GitHubAnalysisRequest(RequestModel):
         return self
 
 
+class RemoteSnapshotMetadata(RequestModel):
+    total_files: NonNegativeInt
+    base_files_count: NonNegativeInt
+    head_files_count: NonNegativeInt
+    changed_files_count: NonNegativeInt
+    snapshot_complete: bool
+    comparison_mode: Literal["working_tree"] = "working_tree"
+    warnings: list[str]
+    skipped_files: list[FilePath] = Field(default_factory=list)
+    tree_truncated: bool = False
+    files_truncated: bool = False
+
+
+class RemoteSnapshotAnalysisRequest(RequestModel):
+    """Self-contained workspace snapshot collected in VS Code for AWS static analysis."""
+
+    source: Literal["local"] = "local"
+    repository: WorkspaceName
+    base_ref: NonBlank
+    head_ref: NonBlank = "WORKTREE"
+    changed_files: list[GitHubChange]
+    base_files: dict[RemoteSourcePath, str]
+    head_files: dict[RemoteSourcePath, str]
+    metadata: RemoteSnapshotMetadata
+
+    @model_validator(mode="after")
+    def validate_remote_snapshot(self) -> Self:
+        meta = self.metadata
+        if (
+            meta.base_files_count != len(self.base_files)
+            or meta.head_files_count != len(self.head_files)
+            or meta.changed_files_count != len(self.changed_files)
+            or meta.total_files != len(self.base_files.keys() | self.head_files.keys())
+        ):
+            raise ValueError("Snapshot counts do not match the supplied files")
+        if meta.snapshot_complete and (meta.tree_truncated or meta.files_truncated):
+            raise ValueError("Truncated snapshots must be marked incomplete")
+        if len({file.path for file in self.changed_files}) != len(self.changed_files):
+            raise ValueError("Duplicate changed file path")
+        for item in self.changed_files:
+            validate_safe_remote_source_path(item.path)
+            if item.previous_path:
+                validate_safe_remote_source_path(item.previous_path)
+        for files in (self.base_files, self.head_files):
+            for path, content in files.items():
+                if "\x00" in content:
+                    raise ValueError(f"Binary content is not allowed in {path}")
+        return self
+
+
 analysis_request = TypeAdapter(LocalAnalysisRequest | GitHubAnalysisRequest)
+remote_analysis_request = TypeAdapter(RemoteSnapshotAnalysisRequest)
 
 
 class AnalysisResponse(BaseModel):

@@ -539,7 +539,7 @@ describe("Dependency Doctor Webview UI", () => {
       />,
     );
 
-    expect(screen.getByText("Checking")).toBeInTheDocument();
+    expect(screen.getByText("Connecting")).toBeInTheDocument();
     expect(screen.getByText("Online")).toBeInTheDocument();
 
     rerender(

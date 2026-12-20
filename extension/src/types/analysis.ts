@@ -166,6 +166,7 @@ export interface BackendHealthSnapshot {
 export type AnalysisLifecycleState =
   | "idle"
   | "validating"
+  | "uploading"
   | "analyzing"
   | "success"
   | "incomplete"

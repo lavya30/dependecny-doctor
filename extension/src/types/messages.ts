@@ -62,6 +62,7 @@ export type WebviewToExtensionMessage =
   | { type: "diagnoseWithAI" }
   | { type: "cancelAI" }
   | { type: "openAISettings" }
+  | { type: "openSettings" }
   | { type: "copyTestSuggestion"; text: string }
   | { type: "previewFix"; finding: DiagnosisFinding }
   | { type: "applyFix"; finding: DiagnosisFinding };
@@ -96,6 +97,7 @@ export function parseWebviewMessage(raw: unknown): WebviewToExtensionMessage | n
     case "diagnoseWithAI":
     case "cancelAI":
     case "openAISettings":
+    case "openSettings":
       return { type: raw.type };
 
     case "setMode":

@@ -1,11 +1,12 @@
 import { adaptAIDiagnosisResponse } from "../adapters/aiResponseAdapter";
 import { AIDiagnosisViewModel } from "../types/ai";
 import { AnalysisViewModel, BackendAnalysisResponse } from "../types/analysis";
-import { ExtensionConfig } from "../types/configuration";
+import { ExtensionConfig, isLoopbackUrl } from "../types/configuration";
 import { DependencyDoctorError } from "../utils/errors";
 import { logger } from "../utils/logger";
 import { ApiService } from "./apiService";
 import { AuthenticationService } from "./authenticationService";
+import { RemoteSnapshotAnalysisRequest } from "./localSnapshotCollector";
 
 export class AiService {
   constructor(
@@ -18,6 +19,7 @@ export class AiService {
     config: ExtensionConfig,
     analysis: AnalysisViewModel,
     signal?: AbortSignal,
+    remoteSnapshot?: RemoteSnapshotAnalysisRequest,
   ): Promise<AIDiagnosisViewModel> {
     if (!config.enableAIDiagnosis) {
       throw new DependencyDoctorError(
@@ -30,19 +32,45 @@ export class AiService {
     let raw: BackendAnalysisResponse;
 
     if (analysis.source === "local") {
-      if (!analysis.repositoryRoot) {
-        throw new DependencyDoctorError(
-          "invalid_repository",
-          "Local workspace path is missing for this analysis.",
-        );
+      if (remoteSnapshot || !isLoopbackUrl(config.localBackendUrl)) {
+        const token = await this.auth.getSessionToken();
+        if (!token) {
+          throw new DependencyDoctorError(
+            "authentication_error",
+            "Authentication required. Connect GitHub before requesting AI diagnosis.",
+            { statusCode: 401 },
+          );
+        }
+        if (!remoteSnapshot) {
+          throw new DependencyDoctorError(
+            "invalid_request",
+            "Local workspace snapshot is no longer cached in memory. Re-run local workspace analysis first.",
+          );
+        }
+        raw = await this.api.postJson<BackendAnalysisResponse>({
+          baseUrl: config.localBackendUrl,
+          path: "/agent/diagnose",
+          bearerToken: token,
+          body: remoteSnapshot,
+          timeoutMs: config.requestTimeoutMs,
+          signal,
+          confirmRemoteAuth: this.confirmRemoteAuth,
+        });
+      } else {
+        if (!analysis.repositoryRoot) {
+          throw new DependencyDoctorError(
+            "invalid_repository",
+            "Local workspace path is missing for this analysis.",
+          );
+        }
+        raw = await this.api.postJson<BackendAnalysisResponse>({
+          baseUrl: config.localBackendUrl,
+          path: "/agent/diagnose",
+          body: { repository_path: analysis.repositoryRoot },
+          timeoutMs: config.requestTimeoutMs,
+          signal,
+        });
       }
-      raw = await this.api.postJson<BackendAnalysisResponse>({
-        baseUrl: config.localBackendUrl,
-        path: "/agent/diagnose",
-        body: { repository_path: analysis.repositoryRoot },
-        timeoutMs: config.requestTimeoutMs,
-        signal,
-      });
     } else {
       const token = await this.auth.getSessionToken();
       if (!token) {

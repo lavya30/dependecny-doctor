@@ -1,8 +1,10 @@
+import asyncio
 from ipaddress import ip_address
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from git.exc import GitError
 
 from backend.integrations.local_git import MergeConflictError
@@ -12,9 +14,16 @@ from backend.models.api import (
     ErrorResponse,
     FilePath,
     LocalAnalysisRequest,
+    RemoteSnapshotAnalysisRequest,
 )
 from backend.routes.analysis import ERRORS, analyze
 from backend.utils.exceptions import AnalysisError
+from backend.utils.remote_security import (
+    enforce_rate_limit,
+    enforce_snapshot_limits,
+    require_direct_loopback,
+    require_remote_caller,
+)
 
 router = APIRouter(tags=["analysis"])
 
@@ -40,7 +49,11 @@ def analyze_local(
     payload: LocalAnalysisRequest, request: Request, focus: FilePath | None = None
 ) -> AnalysisResponse:
     """Compare HEAD with the working tree of a trusted local Git repository."""
-    require_loopback(request)
+    settings = getattr(request.app.state, "settings", None)
+    if settings is not None:
+        require_direct_loopback(request, settings)
+    else:
+        require_loopback(request)
     try:
         path = Path(payload.repository_path).expanduser()
     except RuntimeError as exc:
@@ -70,3 +83,34 @@ def analyze_local(
             400, "repository_read_error", "Could not read the Git working tree."
         ) from exc
     return analyze(snapshot, focus)
+
+
+@router.post(
+    "/analyze/local-snapshot",
+    responses={
+        **ERRORS,
+        **{s: {"model": ErrorResponse} for s in (401, 413, 429, 503, 504)},
+    },
+)
+async def analyze_local_snapshot(
+    payload: RemoteSnapshotAnalysisRequest,
+    request: Request,
+    response: Response,
+    focus: FilePath | None = None,
+) -> AnalysisResponse:
+    """Analyze a validated VS Code local-workspace snapshot in memory without server disk access."""
+    settings = request.app.state.settings
+    caller = await require_remote_caller(request, settings, always_require_auth=True)
+    enforce_rate_limit(caller, settings)
+    enforce_snapshot_limits(payload, settings)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    try:
+        async with asyncio.timeout(settings.ANALYSIS_TIMEOUT_SECONDS):
+            return await run_in_threadpool(analyze, payload, focus)
+    except TimeoutError as exc:
+        raise AnalysisError(
+            504,
+            "analysis_timeout",
+            "Static analysis timed out before completing.",
+        ) from exc

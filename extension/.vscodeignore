@@ -15,5 +15,9 @@ esbuild.js
 .env*
 *.pem
 *.key
+*.py
+*.pyc
+__pycache__/**
+.venv/**
 *.vsix
 coverage/**

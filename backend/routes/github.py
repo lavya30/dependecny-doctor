@@ -7,25 +7,25 @@ from backend.models.api import (
     GitHubAnalysisRequest,
 )
 from backend.routes.analysis import ERRORS, analyze
-from backend.utils.exceptions import AnalysisError
+from backend.utils.remote_security import (
+    enforce_rate_limit,
+    enforce_snapshot_limits,
+    require_remote_caller,
+)
 
 router = APIRouter(tags=["analysis"])
 
 
-@router.post("/analyze/github", responses={**ERRORS, 413: {"model": ErrorResponse}})
-def analyze_github(
+@router.post(
+    "/analyze/github",
+    responses={**ERRORS, **{s: {"model": ErrorResponse} for s in (401, 413, 429, 503)}},
+)
+async def analyze_github(
     payload: GitHubAnalysisRequest, request: Request, focus: FilePath | None = None
 ) -> AnalysisResponse:
-    """Analyze the JSON returned by POST /github/snapshot without a network call."""
+    """Analyze the JSON returned by POST /github/snapshot without an external network call."""
     settings = request.app.state.settings
-    for files in (payload.base_files, payload.head_files):
-        if len(files) > settings.SNAPSHOT_MAX_FILES or any(
-            len(code.encode("utf-8")) > settings.SNAPSHOT_MAX_FILE_KB * 1024
-            for code in files.values()
-        ):
-            raise AnalysisError(
-                413,
-                "snapshot_too_large",
-                f"Limit each revision to {settings.SNAPSHOT_MAX_FILES} files and each source file to {settings.SNAPSHOT_MAX_FILE_KB} KiB.",
-            )
+    caller = await require_remote_caller(request, settings, always_require_auth=False)
+    enforce_rate_limit(caller, settings)
+    enforce_snapshot_limits(payload, settings)
     return analyze(payload, focus)

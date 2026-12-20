@@ -62,7 +62,9 @@ export function App({ surfaceOverride, initialSnapshot }: AppProps) {
         setup
       )}
 
-      {analysis.isAnalyzing && <LoadingState message={analysis.stage} />}
+      {analysis.isAnalyzing && (
+        <LoadingState message={analysis.stage || analysis.statusLabel} />
+      )}
       {analysis.error && <ErrorState message={analysis.error} onRetry={analysis.refreshAnalysis} />}
 
       {result && (

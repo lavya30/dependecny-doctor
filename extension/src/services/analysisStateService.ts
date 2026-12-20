@@ -304,19 +304,39 @@ export class AnalysisStateService implements vscode.Disposable {
     return pr;
   }
 
-  public beginAnalysis(stage: string): { requestId: number; signal: AbortSignal } {
+  public beginAnalysis(
+    stage: string,
+    status: AnalysisLifecycleState = "analyzing",
+  ): { requestId: number; signal: AbortSignal } {
     this.activeAnalysisController?.abort();
     this.activeAnalysisController = new AbortController();
     this.analysisSeq += 1;
     this.cancelAI();
     this.state = {
       ...this.state,
-      analysisStatus: "analyzing",
+      analysisStatus: status,
       analysisStage: stage,
       analysisError: undefined,
     };
     this.emit();
     return { requestId: this.analysisSeq, signal: this.activeAnalysisController.signal };
+  }
+
+  public setAnalysisStage(
+    requestId: number,
+    stage: string,
+    status?: AnalysisLifecycleState,
+  ): boolean {
+    if (requestId !== this.analysisSeq) {
+      return false;
+    }
+    this.state = {
+      ...this.state,
+      analysisStatus: status ?? this.state.analysisStatus,
+      analysisStage: stage,
+    };
+    this.emit();
+    return true;
   }
 
   public completeAnalysis(requestId: number, result: AnalysisViewModel): boolean {

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from cloud.auth.sessions import UserSession
 from cloud.dependencies import ServiceContainer, get_authenticated_user_session, get_services
+from cloud.github.exceptions import GitHubRateLimitError
 from cloud.github.models import (
     AnalyzePullRequestRequest,
     PullRequestAnalysisInput,
@@ -20,6 +21,7 @@ from cloud.github.models import (
     RepositorySnapshot,
     SnapshotRequest,
 )
+from cloud.utils.security import cloud_rate_limiter
 
 router = APIRouter(prefix="/github", tags=["pull_requests"])
 
@@ -287,7 +289,19 @@ async def analyze_github_pull_request(
     services: ServiceContainer = Depends(get_services),
 ) -> dict[str, Any]:
     """Generate a validated GitHub PR snapshot and execute core static impact analysis."""
-    _, user_token = auth
+    session, user_token = auth
+    session_user = getattr(session, "user", None)
+    rate_key = f"user:{getattr(session_user, 'id', None) or id(session)}"
+    allowed, retry_after = cloud_rate_limiter.check(
+        rate_key,
+        limit=services.settings.CLOUD_RATE_LIMIT_REQUESTS,
+        window_seconds=services.settings.CLOUD_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    if not allowed:
+        raise GitHubRateLimitError(
+            "Cloud analysis rate limit exceeded. Wait before retrying.",
+            retry_after=retry_after,
+        )
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     snapshot = await services.repository_fetcher.fetch_pr_snapshot(

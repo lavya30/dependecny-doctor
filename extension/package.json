@@ -136,15 +136,30 @@
     "configuration": {
       "title": "Dependency Doctor",
       "properties": {
+        "dependencyDoctor.analysisApiUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Production HTTPS base URL for the AWS-hosted Dependency Doctor Analysis API (e.g., https://api.example.com/analysis). When empty, falls back to localBackendUrl for development."
+        },
+        "dependencyDoctor.cloudApiUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Production HTTPS base URL for the AWS-hosted Dependency Doctor Cloud/GitHub API (e.g., https://api.example.com/cloud). When empty, falls back to cloudBackendUrl for development."
+        },
+        "dependencyDoctor.useLocalDevBackends": {
+          "type": "boolean",
+          "default": false,
+          "description": "Development override: ignore production analysisApiUrl/cloudApiUrl and connect directly to localBackendUrl and cloudBackendUrl."
+        },
         "dependencyDoctor.localBackendUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8000",
-          "description": "URL of the Dependency Doctor local analysis FastAPI backend."
+          "description": "Development localhost override URL for the Dependency Doctor Analysis API."
         },
         "dependencyDoctor.cloudBackendUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8001",
-          "description": "URL of the Dependency Doctor GitHub integration FastAPI backend."
+          "description": "Development localhost override URL for the Dependency Doctor Cloud/GitHub API."
         },
         "dependencyDoctor.autoAnalyzeOnSave": {
           "type": "boolean",

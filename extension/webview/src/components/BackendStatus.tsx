@@ -21,9 +21,9 @@ function describeHealthState(serviceHealth: BackendServiceHealth): {
     case "connecting":
     case "disconnected":
       return {
-        label: "Checking",
+        label: "Connecting",
         dotClass: "warning",
-        title: `Checking ${serviceHealth.url}/health...`,
+        title: `Connecting to ${serviceHealth.url}/health...`,
       };
     case "error":
       return {
@@ -57,7 +57,7 @@ export function BackendStatus({ health, onRefresh }: BackendStatusProps) {
 
   return (
     <div className="services" aria-label="Backend connection status">
-      <ServiceStatus name="Local" health={health.local} />
+      <ServiceStatus name="Analysis" health={health.local} />
       <ServiceStatus name="Cloud" health={health.cloud} />
       <button
         type="button"

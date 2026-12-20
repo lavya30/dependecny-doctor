@@ -70,7 +70,7 @@ export function Dashboard({ state, postMessage }: DashboardProps) {
           </div>
         )}
       </Header>
-      {isAnalyzing && <LoadingState message={actions.stage} />}
+      {isAnalyzing && <LoadingState message={actions.stage || actions.statusLabel} />}
       {actions.error && <ErrorState message={actions.error} onRetry={actions.refreshAnalysis} />}
 
       {!result ? (

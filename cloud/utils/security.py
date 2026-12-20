@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hmac
 import re
+import threading
+import time
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from urllib.parse import urlparse
 
@@ -67,6 +70,34 @@ def redact_secrets(text: str) -> str:
 def constant_time_equals(left: str, right: str) -> bool:
     """Compare two secret strings in constant time."""
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+class CloudRateLimiter:
+    """Thread-safe sliding-window rate limiter keyed by authenticated user."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._events: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, key: str, *, limit: int, window_seconds: int) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - max(1, window_seconds)
+        with self._lock:
+            bucket = self._events[key]
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= max(1, limit):
+                retry_after = max(1, int(bucket[0] + window_seconds - now) + 1)
+                return False, retry_after
+            bucket.append(now)
+        return True, 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()
+
+
+cloud_rate_limiter = CloudRateLimiter()
 
 
 def validate_github_url(
